@@ -1,0 +1,9 @@
+venv/
+*.pkl
+*.h5
+*.db
+*.csv
+*.png
+*.jpg
+__pycache__/
+
