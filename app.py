@@ -1,11 +1,12 @@
-from hashlib import sha256
 import streamlit as st
 import hashlib
 import sqlite3
 import numpy as np
+import pandas as pd
 import joblib
 import os
 import csv
+from tensorflow.keras.models import load_model
 from EDA import ExploratoryDataAnalysis
 
 st.markdown(
@@ -19,7 +20,7 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-st.subheader("ANTICIPATION OF RAINFALL USING MACHINE LEARNING")
+st.subheader("ANTICIPATION OF RAINFALL USING LSTM DEEP LEARNING")
 st.image("coverpage.png")
 st.sidebar.image("s1.jpg")
 
@@ -132,26 +133,11 @@ elif option == "Login":
         else:
             st.error("Invalid user credentials")
 
-# ✅ User Dashboard
+# ✅ User Dashboard (LSTM Time-Series)
 if st.session_state.user_logged_in:
     st.sidebar.write(f"Welcome, {st.session_state.user_name}!")
 
-    # Load **18-feature dummy model and scaler**
-    model, scaler = joblib.load("model.pkl"), joblib.load("scaler.pkl")
-
-    def make_prediction(input_data):
-        input_array = np.array([list(input_data.values())]).astype(float)
-        input_scaled = scaler.transform(input_array)
-        prediction = model.predict(input_scaled)
-        return "Rain Expected" if prediction[0] == 1 else "No Rain"
-
-    st.title("Rain Prediction App")
-
-    if 'predictions' not in st.session_state:
-        st.session_state.predictions = []
-
-    # 18 features
-    input_data = {}
+    TIME_STEPS = 24
     params = [
         "temperature_2m", "relative_humidity_2m", "dew_point_2m", "apparent_temperature",
         "precipitation", "snowfall", "snow_depth", "pressure_msl", "surface_pressure",
@@ -159,29 +145,73 @@ if st.session_state.user_logged_in:
         "wind_speed_10m", "wind_speed_100m", "wind_direction_10m", "wind_direction_100m", "wind_gusts_10m"
     ]
 
-    default_values = {
-        "temperature_2m": 20.0, "relative_humidity_2m": 85.0, "dew_point_2m": 17.0, "apparent_temperature": 21.0,
-        "precipitation": 0.1, "snowfall": 0.0, "snow_depth": 0.0, "pressure_msl": 1010.0, "surface_pressure": 905.0,
-        "cloud_cover": 80.0, "cloud_cover_low": 75.0, "cloud_cover_mid": 10.0, "cloud_cover_high": 5.0,
-        "wind_speed_10m": 5.0, "wind_speed_100m": 10.0, "wind_direction_10m": 90.0, "wind_direction_100m": 92.0,
-        "wind_gusts_10m": 15.0
-    }
+    @st.cache_resource
+    def load_lstm_artifacts():
+        model = load_model("lstm_rainfall_model.keras")
+        scaler = joblib.load("lstm_scaler.pkl")
+        return model, scaler
 
-    for param in params:
-        input_data[param] = st.number_input(param.replace("_", " ").capitalize(), value=default_values[param])
+    @st.cache_data
+    def load_history():
+        return pd.read_csv("Bangalore.csv").dropna(subset=params)
+
+    try:
+        model, scaler = load_lstm_artifacts()
+        history_df = load_history()
+    except Exception as e:
+        st.error(f"Could not load LSTM model or scaler. Error: {e}")
+        st.stop()
+
+    def make_prediction(sequence_df):
+        scaled = scaler.transform(sequence_df[params].values.astype(float))
+        X_input = scaled.reshape(1, TIME_STEPS, len(params))
+        prob = float(model.predict(X_input, verbose=0)[0][0])
+        label = "Rain Expected" if prob >= 0.5 else "No Rain"
+        return label, prob
+
+    st.title("LSTM Time-Series Rain Prediction App")
+
+    if 'predictions' not in st.session_state:
+        st.session_state.predictions = []
+
+    mode = st.radio(
+        "Choose Input Mode",
+        ["Latest 24-hour sequence from Bangalore.csv", "Override most recent hour manually"]
+    )
+
+    if mode == "Latest 24-hour sequence from Bangalore.csv":
+        window_df = history_df[params].tail(TIME_STEPS).copy()
+        st.dataframe(window_df.tail(5))
+    else:
+        base_window = history_df[params].tail(TIME_STEPS - 1).copy()
+        defaults = history_df[params].iloc[-1].to_dict()
+        manual_row = {
+            param: st.number_input(
+                param.replace("_", " ").capitalize(),
+                value=float(defaults[param])
+            )
+            for param in params
+        }
+        window_df = pd.concat([base_window, pd.DataFrame([manual_row])], ignore_index=True)
 
     if st.button("Predict Rain"):
-        result = make_prediction(input_data)
-        st.session_state.predictions.append(result)
-
-        if result == "Rain Expected":
-            st.markdown(f'<h2 style="color:red; font-size:36px;">{result}</h2>', unsafe_allow_html=True)
-        else:
-            st.markdown(f'<h2 style="color:green; font-size:36px;">{result}</h2>', unsafe_allow_html=True)
+        try:
+            result, prob = make_prediction(window_df)
+            st.session_state.predictions.append((result, prob))
+            color = "red" if result == "Rain Expected" else "green"
+            st.markdown(
+                f'<h2 style="color:{color}; font-size:36px;">{result} ({prob*100:.1f}%)</h2>',
+                unsafe_allow_html=True
+            )
+            st.progress(prob)
+        except Exception as e:
+            st.error(f"Prediction shape/input error: {e}")
 
     if st.sidebar.button("Logout"):
         st.session_state.user_logged_in = False
         st.session_state.user_name = ""
         st.success("Logged out successfully!")
         st.rerun()
+
+
 

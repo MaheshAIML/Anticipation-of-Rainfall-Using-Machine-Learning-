@@ -26,7 +26,7 @@ class ExploratoryDataAnalysis:
 
         eda_option = st.sidebar.selectbox(
             "Exploratory Data Analysis",
-            ["Select Column", "Univariate Graphs", "Bivariate Graphs"]
+            ["Select Column", "Univariate Graphs", "Bivariate Graphs", "Multivariate Graphs"]
         )
         st.sidebar.image("Images/d11.png")
 
@@ -103,11 +103,11 @@ class ExploratoryDataAnalysis:
         plot_type = st.selectbox("Select Plot Type", ["Pairplot", "Heatmap"])
 
         if plot_type == "Pairplot":
-            if all(pd.api.types.is_numeric_dtype(self.data[col]) for col in columns):
+            if len(columns) > 1 and all(pd.api.types.is_numeric_dtype(self.data[col]) for col in columns):
                 fig = px.scatter_matrix(self.data, dimensions=columns, title="Pairplot")
                 st.plotly_chart(fig)
             else:
-                st.write("All selected columns must be numeric for Pairplot.")
+                st.write("Select at least two numeric columns for Pairplot.")
         elif plot_type == "Heatmap":
             if len(columns) > 1 and all(pd.api.types.is_numeric_dtype(self.data[col]) for col in columns):
                 corr_matrix = self.data[columns].corr()
@@ -116,7 +116,7 @@ class ExploratoryDataAnalysis:
                         z=corr_matrix.values,
                         x=corr_matrix.columns,
                         y=corr_matrix.columns,
-                        colorscale="coolwarm",
+                        colorscale="RdBu",
                         colorbar=dict(title="Correlation"),
                     )
                 )
@@ -133,3 +133,5 @@ class ExploratoryDataAnalysis:
 #     }
 #     eda = ExploratoryDataAnalysis(data_paths)
 #     eda.run()
+
+
